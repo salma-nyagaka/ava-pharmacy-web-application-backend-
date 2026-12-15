@@ -7,7 +7,6 @@ from django.utils import timezone
 
 from apps.notifications.emailing import (
     build_absolute_media_url,
-    build_login_redirect_url,
     frontend_base_url,
     send_rendered_email,
 )
@@ -54,7 +53,7 @@ def _build_order_email_context(order, *, heading, intro, preheader, primary_cta_
         'item_count': sum(item['quantity'] for item in items),
         'placed_at_display': timezone.localtime(placed_at).strftime('%d %b %Y, %I:%M %p') if placed_at else '',
         'track_order_url': f'{frontend_base}/track-order?order={order.order_number}',
-        'account_order_url': build_login_redirect_url(account_order_path),
+        'account_order_url': f'{frontend_base}{account_order_path}',
         'shop_url': getattr(settings, 'FRONTEND_SHOP_URL', f'{frontend_base}/products'),
         'support_email': getattr(settings, 'ADMIN_EMAIL', settings.DEFAULT_FROM_EMAIL),
         'payment_method_label': order.get_payment_method_display(),
@@ -144,7 +143,7 @@ def send_mpesa_receipt_email(*, order):
                 {'label': 'Items', 'value': item_summary},
             ],
             'body_lines': ['Keep this email as your electronic proof of payment.'],
-            'cta_url': build_login_redirect_url(f'/account/orders/{order.id}'),
+            'cta_url': f'{frontend_base_url()}/account/orders/{order.id}',
             'cta_label': 'View order',
             'support_email': getattr(settings, 'ADMIN_EMAIL', settings.DEFAULT_FROM_EMAIL),
         },

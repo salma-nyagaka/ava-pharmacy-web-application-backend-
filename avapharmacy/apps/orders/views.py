@@ -4,7 +4,7 @@ from django.db import transaction
 from django.db import models
 from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncDate, Coalesce
-from django.http import HttpResponse
+from django.http import HttpResponse, FileResponse
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.dateparse import parse_datetime
@@ -2681,6 +2681,29 @@ class ReturnRequestListCreateView(generics.ListCreateAPIView):
         return return_request
 
 
+class ReturnEvidenceDownloadView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk, kind):
+        from django.shortcuts import get_object_or_404
+        queryset = ReturnRequest.objects.all()
+        if request.user.role != 'admin':
+            queryset = queryset.filter(customer=request.user)
+        return_request = get_object_or_404(queryset, pk=pk)
+        if kind not in ('product_photo', 'receipt'):
+            return Response({'detail': 'Evidence not found.'}, status=404)
+        file = getattr(return_request, kind)
+        if not file:
+            return Response({'detail': 'No file attached.'}, status=404)
+        try:
+            response = FileResponse(file.open('rb'), as_attachment=True, filename=file.name.rsplit('/', 1)[-1])
+        except FileNotFoundError:
+            return Response({'detail': 'The stored file is unavailable.'}, status=404)
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+
 class ShippingMethodListView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
     serializer_class = ShippingMethodSerializer
@@ -3881,7 +3904,7 @@ class OrderInvoicePDFView(APIView):
 
     def get(self, request, pk):
         from django.shortcuts import get_object_or_404
-        from django.http import HttpResponse
+        from django.http import HttpResponse, FileResponse
         from django.utils.text import get_valid_filename
         from .invoice_pdf import render_order_invoice
         queryset = Order.objects.prefetch_related('items')

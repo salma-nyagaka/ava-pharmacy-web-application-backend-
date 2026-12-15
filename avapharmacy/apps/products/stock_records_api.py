@@ -110,6 +110,12 @@ class AllStockRecordsView(ProductStockRecordsView):
         from django.db.models import Q, F, Sum, Count
         from django.core.paginator import Paginator, EmptyPage
         rows = VariantInventory.objects.select_related('store_listing__store', 'variant__product', 'created_by', 'updated_by')
+        attention = request.query_params.get('attention')
+        if attention:
+            from .stock_alerts import stock_alert_records
+            if attention not in ('low', 'expired', 'expiring', 'out'):
+                raise serializers.ValidationError({'attention': 'Select a valid stock alert.'})
+            rows = rows.filter(pk__in=stock_alert_records(attention).values('pk'))
         stats = rows.aggregate(total=Count('pk'), units=Sum('stock_quantity'), products=Count('variant__product', distinct=True), stores=Count('store_listing__store', distinct=True))
         search = request.query_params.get('search', '').strip()
         if search:

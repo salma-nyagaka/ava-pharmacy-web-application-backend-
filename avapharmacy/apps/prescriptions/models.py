@@ -110,6 +110,10 @@ class Prescription(models.Model):
 
 class PrescriptionFile(models.Model):
     prescription = models.ForeignKey(Prescription, on_delete=models.CASCADE, related_name='files')
+    clarification_message = models.ForeignKey(
+        'PrescriptionClarificationMessage', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='attachments',
+    )
     file = models.FileField(upload_to=prescription_upload_path)
     filename = models.CharField(max_length=255)
     uploaded_at = models.DateTimeField(auto_now_add=True)

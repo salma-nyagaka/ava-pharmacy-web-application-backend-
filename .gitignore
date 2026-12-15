@@ -63,3 +63,5 @@ product-images-a
 output
 tmp
 scripts
+# Customer return evidence is private runtime data.
+private_uploads/

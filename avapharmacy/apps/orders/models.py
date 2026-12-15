@@ -5,6 +5,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from apps.products.models import Variant
+from .return_uploads import ReturnEvidenceStorage, return_evidence_path
 
 
 class Coupon(models.Model):
@@ -583,6 +584,8 @@ class ReturnRequest(models.Model):
         choices=[('return', 'Return'), ('refund', 'Refund'), ('replacement', 'Replacement')],
         default='return',
     )
+    product_photo = models.FileField(storage=ReturnEvidenceStorage(), upload_to=return_evidence_path, blank=True)
+    receipt = models.FileField(storage=ReturnEvidenceStorage(), upload_to=return_evidence_path, blank=True)
     reason = models.TextField()
     requested_refund_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_REQUESTED)

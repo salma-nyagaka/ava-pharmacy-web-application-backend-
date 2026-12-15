@@ -136,12 +136,13 @@ class PrescriptionReviewDecisionSerializer(serializers.ModelSerializer):
 
 class PrescriptionClarificationMessageSerializer(serializers.ModelSerializer):
     sender_display = serializers.SerializerMethodField()
+    attachments = PrescriptionFileSerializer(many=True, read_only=True)
 
     class Meta:
         model = PrescriptionClarificationMessage
         fields = (
             'id', 'sender', 'sender_role', 'sender_name', 'sender_display',
-            'message', 'created_at', 'updated_at',
+            'message', 'created_at', 'updated_at', 'attachments',
         )
         read_only_fields = fields
 

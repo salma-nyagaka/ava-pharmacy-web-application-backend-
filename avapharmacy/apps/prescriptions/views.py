@@ -139,6 +139,7 @@ def _prescription_queryset():
         'audit_logs',
         'review_decisions__pharmacist',
         'clarification_messages__sender',
+        'clarification_messages__attachments',
     )
 
 
@@ -305,23 +306,30 @@ class PrescriptionUpdateView(generics.UpdateAPIView):
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
 
-        if serializer.validated_data and all(key != 'items' and getattr(instance, key) == value for key, value in serializer.validated_data.items()):
+        sends_clarification = (
+            serializer.validated_data.get('status', instance.status) == Prescription.STATUS_CLARIFICATION
+            and bool(serializer.validated_data.get('pharmacist_notes', '').strip())
+        )
+        if not sends_clarification and serializer.validated_data and all(key != 'items' and getattr(instance, key) == value for key, value in serializer.validated_data.items()):
             return Response(PrescriptionSerializer(instance, context={'request': request}).data)
         prev_status = instance.status
         previous_dispatch = instance.dispatch_status
         prescription = serializer.save(pharmacist=request.user)
 
-        if previous_dispatch != prescription.dispatch_status:
+        if sends_clarification:
+            action = f'Clarification requested by {request.user.full_name}'
+        elif previous_dispatch != prescription.dispatch_status:
             action = f'Dispatch changed from {previous_dispatch} to {prescription.dispatch_status}'
         else:
             action = f"Status updated to '{prescription.get_status_display()}' by {request.user.full_name}"
         PrescriptionAuditLog.objects.create(
             prescription=prescription,
             action=action,
+            notes=prescription.pharmacist_notes if sends_clarification else '',
             performed_by=request.user,
         )
 
-        if prev_status != prescription.status and prescription.status == Prescription.STATUS_CLARIFICATION:
+        if prescription.status == Prescription.STATUS_CLARIFICATION and (sends_clarification or prev_status != prescription.status):
             _create_clarification_message(prescription, sender=request.user, message=prescription.pharmacist_notes)
         if prev_status != prescription.status and prescription.status in [Prescription.STATUS_APPROVED, Prescription.STATUS_REJECTED, Prescription.STATUS_CLARIFICATION]:
             PrescriptionReviewDecision.objects.create(prescription=prescription, pharmacist=request.user,
@@ -723,13 +731,19 @@ class PrescriptionResubmitView(APIView):
                 return Response({'files': f'File "{f.name}" exceeds 5 MB limit.'}, status=status.HTTP_400_BAD_REQUEST)
             if f.content_type not in ALLOWED_FILE_TYPES:
                 return Response({'files': f'File "{f.name}" has unsupported type.'}, status=status.HTTP_400_BAD_REQUEST)
-        for f in files:
-            PrescriptionFile.objects.create(prescription=prescription, file=f, filename=f.name)
-
         notes = serializer.validated_data.get('notes', '').strip()
+        if not notes and not files:
+            return Response({'detail': 'Add a message or attach a file before sending.'}, status=status.HTTP_400_BAD_REQUEST)
+        message = _create_clarification_message(
+            prescription, sender=request.user,
+            message=notes or ('Shared a file.' if len(files) == 1 else f'Shared {len(files)} files.'),
+        )
+        for f in files:
+            PrescriptionFile.objects.create(
+                prescription=prescription, clarification_message=message, file=f, filename=f.name,
+            )
         if notes:
             prescription.notes = f'{prescription.notes}\n\nResubmission: {notes}'.strip()
-            _create_clarification_message(prescription, sender=request.user, message=notes)
         prescription.status = Prescription.STATUS_PENDING
         prescription.pharmacist = None
         prescription.clarification_message = ''

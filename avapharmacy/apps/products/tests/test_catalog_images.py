@@ -100,3 +100,19 @@ class CatalogImageCommandTests(TestCase):
         self.assertGreaterEqual(image_result_match_score(expected, exact), 0.78)
         self.assertEqual(image_result_match_score(expected, wrong_size), 0.0)
         self.assertLess(image_result_match_score(expected, unrelated), 0.78)
+
+
+class PublicDetailImageConsistencyTests(TestCase):
+    def test_detail_variant_uses_the_same_catalogue_image_as_listing(self):
+        from apps.products.models import Product, Variant
+        from apps.products.serializers import ProductDetailSerializer, PublicInventoryItemSerializer
+        from avapharmacy.test_compliance_fixtures import catalogue_fixture
+        product = Product.objects.create(name='Catalogue image check', sku='IMAGE-CONSISTENCY')
+        variant = Variant.objects.create(product=product, name='Selected variant', sku='IMAGE-VARIANT', price='100.00', **catalogue_fixture(medicine=False, exclude=('product', 'sku', 'name', 'price')))
+        Variant.objects.filter(pk=variant.pk).update(catalog_thumbnail_url='/media/catalogue/current-photo.webp', image='products/old-photo.png')
+        variant.refresh_from_db()
+        listed = PublicInventoryItemSerializer(variant).data
+        detail = ProductDetailSerializer(product).data
+        nested = next(row for row in detail['variants'] if row['id'] == variant.pk)
+        self.assertEqual(listed['image'], '/media/catalogue/current-photo.webp')
+        self.assertEqual(nested['image'], listed['image'])

@@ -231,4 +231,14 @@ class SupportNote(models.Model):
         return f"{self.ticket.reference} - {self.author_name}"
 
 
+class SupportReadState(models.Model):
+    """Each viewer advances only through messages actually loaded in their chat."""
+    ticket = models.ForeignKey(SupportTicket, on_delete=models.CASCADE, related_name='read_states')
+    user = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='support_read_states')
+    last_read_note_id = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['ticket', 'user'], name='unique_support_reader')]
+
+
 from .compliance_models import SupplyAllocation, ComplianceEvent, MedicineAssessment, MedicineRecall, RecallAffectedOrder, PrivacyRequest, OperationalReview  # noqa: E402,F401

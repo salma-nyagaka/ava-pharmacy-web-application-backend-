@@ -1,14 +1,15 @@
 from .compliance_audit import LockedUpdateMixin
 from django.db import transaction
+from django.db.models import Exists, F, OuterRef
 from django.http import FileResponse
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.throttling import AnonRateThrottle
 from django.utils import timezone
-from rest_framework import generics, permissions, status
+from rest_framework import generics, permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import ComplianceEvidence, NewsletterSubscriber, SiteSettings, SupportTicket, SupportNote
+from .models import ComplianceEvidence, NewsletterSubscriber, SiteSettings, SupportTicket, SupportNote, SupportReadState
 from .serializers import (
     SiteSettingsSerializer,
     NewsletterSubscriptionRequestSerializer,
@@ -125,6 +126,49 @@ class ComplianceEvidenceDetailView(LockedUpdateMixin, generics.RetrieveUpdateAPI
 
     def perform_update(self, serializer):
         serializer.save(updated_by=self.request.user, verified_by=None, verified_at=None, verification_reference='')
+
+
+def visible_support_notes(user):
+    notes = SupportNote.objects.all()
+    if user.role != 'admin':
+        notes = notes.filter(ticket__customer=user, is_internal=False)
+    return notes
+
+
+class SupportUnreadView(APIView):
+    permission_classes = [ActiveAccount]
+
+    def get(self, request):
+        notes = visible_support_notes(request.user).filter(is_internal=False).exclude(author=request.user)
+        if request.user.role == 'admin':
+            notes = notes.filter(author_id=F('ticket__customer_id'))
+        reads = SupportReadState.objects.filter(
+            user=request.user, ticket_id=OuterRef('ticket_id'), last_read_note_id__gte=OuterRef('pk'),
+        )
+        return Response({'unread_count': notes.annotate(seen=Exists(reads)).filter(seen=False).count()})
+
+
+class SupportReadView(APIView):
+    permission_classes = [ActiveAccount]
+
+    def post(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        tickets = SupportTicket.objects.all()
+        if request.user.role != 'admin':
+            tickets = tickets.filter(customer=request.user)
+        ticket = get_object_or_404(tickets, pk=pk)
+        field = serializers.IntegerField(min_value=1)
+        through = field.run_validation(request.data.get('through_note_id'))
+        # Never acknowledge newer messages than the conversation shown to this viewer.
+        if not visible_support_notes(request.user).filter(ticket=ticket, pk=through).exists():
+            raise serializers.ValidationError({'through_note_id': 'Select a visible message in this conversation.'})
+        with transaction.atomic():
+            state, _ = SupportReadState.objects.get_or_create(ticket=ticket, user=request.user)
+            state = SupportReadState.objects.select_for_update().get(pk=state.pk)
+            if through > state.last_read_note_id:
+                state.last_read_note_id = through
+                state.save(update_fields=['last_read_note_id'])
+        return Response({'last_read_note_id': state.last_read_note_id})
 
 
 class SupportTicketListCreateView(generics.ListCreateAPIView):
