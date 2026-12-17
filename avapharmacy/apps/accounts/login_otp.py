@@ -1,4 +1,5 @@
 """Login challenges with database-backed retry and replay protection."""
+import logging
 import re
 import secrets
 from datetime import timedelta
@@ -11,6 +12,9 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, Throttled
 
 from .models import LoginOTP, User
+
+
+logger = logging.getLogger(__name__)
 
 
 class OTPError(APIException):
@@ -104,6 +108,7 @@ def issue_login_otp(user, *, email_fallback_challenge_id=None):
         ):
             raise OTPError('Start signing in again to request a new code.')
         use_sms = settings.LOGIN_OTP_DELIVERY in {'sms', 'both'} and email_fallback_challenge_id is None
+        use_email = settings.LOGIN_OTP_DELIVERY in {'email', 'both'} or email_fallback_challenge_id is not None
         phone = ''
         if use_sms:
             phone = re.sub(r'[\s()-]', '', user.phone)
@@ -112,7 +117,9 @@ def issue_login_otp(user, *, email_fallback_challenge_id=None):
             elif re.fullmatch(r'254[17][0-9]{8}', phone):
                 phone = '+' + phone
             if not re.fullmatch(r'\+[1-9][0-9]{7,14}', phone):
-                raise OTPError('A valid mobile number is required. Contact support to update your account.')
+                if not use_email:
+                    raise OTPError('A valid mobile number is required. Contact support to update your account.')
+                use_sms = False
         now = timezone.now()
         if previous:
             remaining = (previous.sent_at + timedelta(seconds=60) - now).total_seconds()
@@ -120,37 +127,56 @@ def issue_login_otp(user, *, email_fallback_challenge_id=None):
                 raise Throttled(wait=remaining, detail='Please wait before requesting another code.')
         code = f'{secrets.randbelow(1000000):06d}'
         challenge, _ = LoginOTP.objects.update_or_create(user=user, defaults={
-            'code_hash': make_password(code), 'phone': user.phone if use_sms else '', 'email': user.email,
+            'code_hash': make_password(code), 'phone': '', 'email': user.email,
             'credential_hash': user.password, 'expires_at': now + timedelta(minutes=5),
             'sent_at': now, 'attempts': 0, 'consumed': False,
         })
-        try:
-            if use_sms:
+        delivered = []
+        if use_sms:
+            try:
                 send_login_sms(phone, code)
-            if settings.EMAIL_BACKEND in {
-                'django.core.mail.backends.console.EmailBackend',
-                'django.core.mail.backends.filebased.EmailBackend',
-                'django.core.mail.backends.dummy.EmailBackend',
-            }:
-                raise RuntimeError('Configure email delivery for login codes.')
-            sent = send_mail(
-                'Your AVA Pharmacy login code',
-                f'Your login code is {code}. It expires in 5 minutes. Do not share it.\n'
-                'If you did not request this code, you can ignore this email.',
-                settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False,
-            )
-            if sent != 1:
-                raise RuntimeError('Email delivery was not accepted.')
-        except Exception:
+            except Exception as exc:
+                # Provider exception text can include credentials, destinations or codes.
+                logger.warning(
+                    'Login OTP sms delivery failed (provider=%s, error=%s).',
+                    settings.LOGIN_SMS_PROVIDER, type(exc).__name__,
+                )
+            else:
+                delivered.append('sms')
+        if use_email:
+            try:
+                if settings.EMAIL_BACKEND in {
+                    'django.core.mail.backends.console.EmailBackend',
+                    'django.core.mail.backends.filebased.EmailBackend',
+                    'django.core.mail.backends.dummy.EmailBackend',
+                }:
+                    raise RuntimeError('Configure email delivery for login codes.')
+                sent = send_mail(
+                    'Your AVA Pharmacy login code',
+                    f'Your login code is {code}. It expires in 5 minutes. Do not share it.\n'
+                    'If you did not request this code, you can ignore this email.',
+                    settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False,
+                )
+                if sent != 1:
+                    raise RuntimeError('Email delivery was not accepted.')
+            except Exception as exc:
+                logger.warning(
+                    'Login OTP email delivery failed (backend=%s, error=%s).',
+                    settings.EMAIL_BACKEND, type(exc).__name__,
+                )
+            else:
+                delivered.append('email')
+        if not delivered:
             error = OTPError('Unable to send the login code. Please try again later.')
             error.status_code = 503
             raise error from None
-        destination = (
-            {'delivery_channel': 'both', 'phone_hint': '••••' + phone[-4:],
-             'email_hint': user.email[0] + '***@' + user.email.rsplit('@', 1)[-1]}
-            if use_sms else
-            {'delivery_channel': 'email', 'email_hint': user.email[0] + '***@' + user.email.rsplit('@', 1)[-1]}
-        )
+        destination = {'delivery_channel': 'both' if len(delivered) == 2 else delivered[0]}
+        if 'sms' in delivered:
+            challenge.phone = user.phone
+            challenge.save(update_fields=['phone'])
+            destination['phone_hint'] = '••••' + phone[-4:]
+        if 'email' in delivered:
+            destination['email_hint'] = user.email[0] + '***@' + user.email.rsplit('@', 1)[-1]
         return {
             **destination,
             'otp_required': True, 'challenge_id': str(challenge.pk),

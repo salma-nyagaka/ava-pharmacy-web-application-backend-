@@ -173,8 +173,10 @@ class EmailOTPDeliveryTests(TestCase):
 )
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class BongaSMSLoginFlowTests(TestCase):
+    @override_settings(LOGIN_OTP_DELIVERY='both')
     @patch('requests.post')
     def test_login_issues_tokens_only_after_sms_code_verification(self, post):
+        from django.core import mail
         from django.core.cache import cache
 
         cache.clear()
@@ -189,12 +191,16 @@ class BongaSMSLoginFlowTests(TestCase):
         }, format='json')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['delivery_channel'], 'both')
+        self.assertEqual(response.data['email_hint'], 'b***@example.com')
         self.assertEqual(response.data['phone_hint'], '••••5678')
         self.assertNotIn('tokens', response.data)
         post.assert_called_once()
         data = post.call_args.kwargs['data']
         self.assertEqual(data['MSISDN'], '254712345678')
         code = re.search(r'\b[0-9]{6}\b', data['txtMessage']).group()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [user.email])
+        self.assertIn(code, mail.outbox[0].body)
         verified = client.post(reverse('login-verify-otp'), {
             'challenge_id': response.data['challenge_id'], 'code': code,
         }, format='json')
@@ -222,14 +228,14 @@ class BongaSMSLoginFlowTests(TestCase):
         early = client.post(reverse('login'), fallback, format='json')
         self.assertEqual(early.status_code, 429)
         self.assertGreater(int(early['Retry-After']), 0)
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(mail.outbox), 0)
         LoginOTP.objects.filter(user=user).update(sent_at=timezone.now() - timedelta(seconds=61))
         with patch('apps.accounts.login_otp.secrets.randbelow', return_value=654321):
             replacement = client.post(reverse('login'), fallback, format='json')
         self.assertEqual(replacement.status_code, 200)
         self.assertEqual(replacement.data['delivery_channel'], 'email')
         self.assertEqual(mail.outbox[0].to, [user.email])
-        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(len(mail.outbox), 1)
         post.assert_called_once()
         challenge = {'challenge_id': replacement.data['challenge_id']}
         old = client.post(reverse('login-verify-otp'), {**challenge, 'code': '123456'}, format='json')
@@ -249,15 +255,136 @@ class SMSLoginOTPTests(TestCase):
         )
         challenge = issue_login_otp(user)
         phone, code = send_sms.call_args.args
-        from django.core import mail
-        self.assertEqual(mail.outbox[-1].to, [user.email])
-        self.assertIn(code, mail.outbox[-1].body)
         self.assertEqual(phone, '+254712345678')
-        self.assertEqual(challenge['delivery_channel'], 'both')
+        self.assertEqual(challenge['delivery_channel'], 'sms')
+        self.assertNotIn('email_hint', challenge)
         self.assertEqual(challenge['phone_hint'], '••••5678')
         User.objects.filter(pk=user.pk).update(phone='0712345679')
         with self.assertRaises(OTPError):
             verify_login_otp(challenge['challenge_id'], code)
+
+
+@override_settings(
+    LOGIN_OTP_DELIVERY='both',
+    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+)
+class LoginOTPChannelFailureTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='delivery@example.com', password='Secret123!', phone='0712345678',
+        )
+
+    @override_settings(
+        LOGIN_OTP_DELIVERY='sms',
+        EMAIL_BACKEND='django.core.mail.backends.console.EmailBackend',
+    )
+    @patch('apps.accounts.login_otp.send_mail')
+    @patch('apps.accounts.login_otp.send_login_sms')
+    def test_sms_only_works_without_a_delivering_email_backend(self, send_sms, send_email):
+        from apps.accounts.login_otp import issue_login_otp, verify_login_otp
+
+        result = issue_login_otp(self.user)
+        code = send_sms.call_args.args[1]
+        self.assertEqual(result['delivery_channel'], 'sms')
+        send_email.assert_not_called()
+        self.assertEqual(verify_login_otp(result['challenge_id'], code), self.user)
+
+    @patch('apps.accounts.login_otp.send_login_sms', side_effect=RuntimeError('sensitive provider response'))
+    def test_sms_failure_still_sends_a_verifiable_email(self, send_sms):
+        from django.core import mail
+        from apps.accounts.login_otp import issue_login_otp, verify_login_otp
+
+        with self.assertLogs('apps.accounts.login_otp', level='WARNING') as logs:
+            result = issue_login_otp(self.user)
+        self.assertEqual(result['delivery_channel'], 'email')
+        self.assertNotIn('phone_hint', result)
+        self.assertEqual(LoginOTP.objects.get().phone, '')
+        self.assertEqual(mail.outbox[0].to, [self.user.email])
+        code = re.search(r'\b[0-9]{6}\b', mail.outbox[0].body).group()
+        self.assertIn('sms', ' '.join(logs.output).lower())
+        self.assertIn('RuntimeError', ' '.join(logs.output))
+        self.assertNotIn('sensitive provider response', ' '.join(logs.output))
+        User.objects.filter(pk=self.user.pk).update(phone='0712345679')
+        self.assertEqual(verify_login_otp(result['challenge_id'], code), self.user)
+
+    @patch('apps.accounts.login_otp.send_mail', side_effect=RuntimeError('sensitive SMTP response'))
+    @patch('apps.accounts.login_otp.send_login_sms')
+    def test_email_failure_keeps_the_successfully_sent_sms_valid(self, send_sms, send_email):
+        from apps.accounts.login_otp import issue_login_otp, verify_login_otp
+
+        with self.assertLogs('apps.accounts.login_otp', level='WARNING') as logs:
+            result = issue_login_otp(self.user)
+        code = send_sms.call_args.args[1]
+        self.assertEqual(result['delivery_channel'], 'sms')
+        self.assertNotIn('email_hint', result)
+        self.assertIn('email', ' '.join(logs.output).lower())
+        self.assertNotIn('sensitive SMTP response', ' '.join(logs.output))
+        self.assertEqual(verify_login_otp(result['challenge_id'], code), self.user)
+
+    @patch('apps.accounts.login_otp.send_login_sms')
+    def test_both_channels_deliver_the_same_code(self, send_sms):
+        from django.core import mail
+        from apps.accounts.login_otp import issue_login_otp, verify_login_otp
+
+        result = issue_login_otp(self.user)
+        code = send_sms.call_args.args[1]
+        self.assertEqual(result['delivery_channel'], 'both')
+        self.assertEqual(result['phone_hint'], '••••5678')
+        self.assertEqual(result['email_hint'], 'd***@example.com')
+        self.assertIn(code, mail.outbox[0].body)
+        self.assertEqual(verify_login_otp(result['challenge_id'], code), self.user)
+
+    @patch('apps.accounts.login_otp.send_login_sms')
+    def test_both_mode_uses_email_when_phone_is_invalid(self, send_sms):
+        from apps.accounts.login_otp import issue_login_otp
+
+        for phone in ('', 'invalid'):
+            with self.subTest(phone=phone):
+                self.user.phone = phone
+                self.user.save()
+                result = issue_login_otp(self.user)
+                self.assertEqual(result['delivery_channel'], 'email')
+                self.assertEqual(LoginOTP.objects.get().phone, '')
+                LoginOTP.objects.all().delete()
+        send_sms.assert_not_called()
+
+    @override_settings(LOGIN_OTP_DELIVERY='sms')
+    @patch('apps.accounts.login_otp.send_login_sms')
+    def test_sms_only_still_requires_a_valid_phone(self, send_sms):
+        from apps.accounts.login_otp import OTPError, issue_login_otp
+
+        self.user.phone = ''
+        self.user.save()
+        with self.assertRaisesMessage(OTPError, 'A valid mobile number is required'):
+            issue_login_otp(self.user)
+        self.assertFalse(LoginOTP.objects.exists())
+        send_sms.assert_not_called()
+
+    @patch('apps.accounts.login_otp.send_mail', return_value=0)
+    @patch('apps.accounts.login_otp.send_login_sms', side_effect=RuntimeError('provider down'))
+    def test_total_delivery_failure_creates_no_challenge(self, send_sms, send_email):
+        from apps.accounts.login_otp import OTPError, issue_login_otp
+
+        with self.assertLogs('apps.accounts.login_otp', level='WARNING'):
+            with self.assertRaises(OTPError) as error:
+                issue_login_otp(self.user)
+        self.assertEqual(error.exception.status_code, 503)
+        send_email.assert_called_once()
+        self.assertFalse(LoginOTP.objects.exists())
+
+    @patch('apps.accounts.login_otp.send_login_sms')
+    def test_failed_resend_preserves_the_previous_code(self, send_sms):
+        from apps.accounts.login_otp import OTPError, issue_login_otp, verify_login_otp
+
+        first = issue_login_otp(self.user)
+        code = send_sms.call_args.args[1]
+        LoginOTP.objects.filter(user=self.user).update(sent_at=timezone.now() - timedelta(seconds=61))
+        send_sms.side_effect = RuntimeError('provider down')
+        with patch('apps.accounts.login_otp.send_mail', return_value=0):
+            with self.assertLogs('apps.accounts.login_otp', level='WARNING'):
+                with self.assertRaises(OTPError):
+                    issue_login_otp(self.user)
+        self.assertEqual(verify_login_otp(first['challenge_id'], code), self.user)
 
 
 @override_settings(

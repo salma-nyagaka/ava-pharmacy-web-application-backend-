@@ -430,6 +430,20 @@ class FeaturedProductListView(PromotionContextMixin, generics.ListAPIView):
         ).distinct()
         queryset = annotate_product_units_sold(queryset)
         queryset = annotate_product_reviews(queryset)
+        if self.request.query_params.get('collection') == 'home_top_rated':
+            block = CMSBlock.objects.filter(key='home_top_rated', is_active=True).first()
+            slugs = (block.content or {}).get('product_slugs', []) if block else []
+            if not isinstance(slugs, list):
+                return queryset.none()
+            slugs = list(dict.fromkeys(slug for slug in slugs if isinstance(slug, str) and slug))
+            if not slugs:
+                return queryset.none()
+            # This is an editorial selection; retain actual customer ratings.
+            position = models.Case(
+                *(models.When(slug=slug, then=index) for index, slug in enumerate(slugs)),
+                output_field=models.IntegerField(),
+            )
+            return queryset.filter(slug__in=slugs).order_by(position, 'pk')
         minimum_rating = getattr(settings, 'FEATURED_PRODUCT_MIN_RATING', 4)
         highly_rated_queryset = queryset.filter(
             approved_review_count__gt=0,
