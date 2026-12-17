@@ -1,7 +1,9 @@
 from django.urls import path
 from . import views
+from .dashboard import AdminOverviewView, AdminOverviewOrdersView
 
 urlpatterns = [
+    path('orders/<int:pk>/invoice/', views.OrderInvoicePDFView.as_view(), name='order-invoice-pdf'),
     # Delivery options (spec: GET /checkout/delivery-options)
     path('shipping-methods/', views.ShippingMethodListView.as_view(), name='shipping-methods'),
     path('checkout/delivery-options/', views.ShippingMethodListView.as_view(), name='delivery-options'),
@@ -49,9 +51,12 @@ urlpatterns = [
     path('orders/<int:pk>/tracking/', views.OrderTrackingView.as_view(), name='order-tracking'),
     path('orders/<int:pk>/return/', views.ReturnRequestListCreateView.as_view(), name='order-return'),
 
+    path('returns/<int:pk>/evidence/<str:kind>/', views.ReturnEvidenceDownloadView.as_view(), name='return-evidence-download'),
     path('returns/', views.ReturnRequestListCreateView.as_view(), name='return-requests'),
 
     # Admin
+    path('admin/overview/', AdminOverviewView.as_view(), name='admin-overview'),
+    path('admin/overview/orders/', AdminOverviewOrdersView.as_view(), name='admin-overview-orders'),
     path('admin/orders/', views.AdminOrderListView.as_view(), name='admin-orders'),
     path('admin/orders/<int:pk>/', views.AdminOrderDetailView.as_view(), name='admin-order-detail'),
     path('admin/orders/<int:pk>/delivery-audits/', views.AdminOrderDeliveryAuditListCreateView.as_view(), name='admin-order-delivery-audits'),

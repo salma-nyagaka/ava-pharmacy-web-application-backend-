@@ -5,6 +5,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from apps.products.models import Variant
+from .return_uploads import ReturnEvidenceStorage, return_evidence_path
 
 
 class Coupon(models.Model):
@@ -131,6 +132,10 @@ class Cart(models.Model):
 
 
 class CartItem(models.Model):
+    selected_inventory = models.ForeignKey(
+        'products.VariantInventory', on_delete=models.PROTECT,
+        null=True, blank=True, related_name='+',
+    )
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name='items')
     variant = models.ForeignKey(
         Variant, on_delete=models.CASCADE, related_name='cart_items'
@@ -162,7 +167,7 @@ class CartItem(models.Model):
         ]
         constraints = [
             models.UniqueConstraint(
-                fields=['cart', 'variant', 'prescription', 'prescription_item'],
+                fields=['cart', 'variant', 'prescription', 'prescription_item', 'selected_inventory'],
                 name='unique_cart_item_variant_prescription',
             ),
         ]
@@ -259,7 +264,7 @@ class Order(models.Model):
     PAYMENT_COD = 'cash_on_delivery'
 
     PAYMENT_CHOICES = [
-        (PAYMENT_MPESA_STK, 'M-Pesa STK Push'),
+        (PAYMENT_MPESA_STK, 'M-Pesa prompt'),
         (PAYMENT_MPESA_PAYBILL, 'M-Pesa Paybill'),
         (PAYMENT_CARD, 'Card'),
         (PAYMENT_COD, 'Cash on Delivery'),
@@ -334,6 +339,11 @@ class Order(models.Model):
         return self.order_number
 
     def save(self, *args, **kwargs):
+        if self.delivery_method == 'store_pickup' and self.shipping_fee and self.payment_status not in (self.PAYMENT_STATUS_PAID, self.PAYMENT_STATUS_REFUNDED):
+            self.shipping_fee = 0
+            self.total = self.subtotal - self.discount_total
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = set(kwargs['update_fields']) | {'shipping_fee', 'total'}
         if not self.order_number:
             self.order_number = f"ORD-{uuid.uuid4().hex[:8].upper()}"
         super().save(*args, **kwargs)
@@ -344,6 +354,10 @@ class Order(models.Model):
 
 
 class OrderItem(models.Model):
+    selected_inventory = models.ForeignKey(
+        'products.VariantInventory', on_delete=models.PROTECT,
+        null=True, blank=True, related_name='+',
+    )
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='items')
     variant = models.ForeignKey(
         Variant, on_delete=models.SET_NULL, null=True, related_name='order_items'
@@ -570,6 +584,8 @@ class ReturnRequest(models.Model):
         choices=[('return', 'Return'), ('refund', 'Refund'), ('replacement', 'Replacement')],
         default='return',
     )
+    product_photo = models.FileField(storage=ReturnEvidenceStorage(), upload_to=return_evidence_path, blank=True)
+    receipt = models.FileField(storage=ReturnEvidenceStorage(), upload_to=return_evidence_path, blank=True)
     reason = models.TextField()
     requested_refund_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_REQUESTED)

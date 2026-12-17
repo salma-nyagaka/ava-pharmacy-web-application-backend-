@@ -1,3 +1,4 @@
+from apps.products.medication_locations import location_options, validate_inventory_selection
 from apps.accounts.permissions import IsPrescriptionQueuePharmacist
 from .compliance import EVIDENCE_FIELDS, working_day_due
 import json
@@ -109,6 +110,12 @@ def _replace_prescription_items(prescription, items_data):
             name=item_data['name'],
             product_id=product_id,
             variant_id=variant_id,
+            selected_inventory_id=item_data.get('selected_inventory_id'),
+            administration_route=item_data.get('administration_route', ''),
+            instructions=item_data.get('instructions', ''),
+            is_refill=item_data.get('is_refill', False),
+            refill_interval=item_data.get('refill_interval'),
+            refill_unit=item_data.get('refill_unit', 'days'),
             dose=item_data.get('dose', ''),
             frequency=item_data.get('frequency', ''),
             duration=item_data.get('duration', ''),
@@ -132,6 +139,7 @@ def _prescription_queryset():
         'audit_logs',
         'review_decisions__pharmacist',
         'clarification_messages__sender',
+        'clarification_messages__attachments',
     )
 
 
@@ -224,6 +232,11 @@ class PrescriptionUploadView(APIView):
             item_serializer.is_valid(raise_exception=True)
             items_data = item_serializer.validated_data
 
+        if not items_data or any(not item.get('product_id') or not item.get('variant_id') for item in items_data):
+            raise ValidationError({'items': 'Select a prescription product before uploading your prescription.'})
+        if any(not Variant.objects.filter(pk=item['variant_id'], requires_prescription=True).exists() for item in items_data):
+            raise ValidationError({'items': 'Choose a product that requires a prescription.'})
+
         prescription = Prescription.objects.create(
             patient=request.user,
             patient_name=data['patient_name'],
@@ -293,23 +306,30 @@ class PrescriptionUpdateView(generics.UpdateAPIView):
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
 
-        if serializer.validated_data and all(key != 'items' and getattr(instance, key) == value for key, value in serializer.validated_data.items()):
+        sends_clarification = (
+            serializer.validated_data.get('status', instance.status) == Prescription.STATUS_CLARIFICATION
+            and bool(serializer.validated_data.get('pharmacist_notes', '').strip())
+        )
+        if not sends_clarification and serializer.validated_data and all(key != 'items' and getattr(instance, key) == value for key, value in serializer.validated_data.items()):
             return Response(PrescriptionSerializer(instance, context={'request': request}).data)
         prev_status = instance.status
         previous_dispatch = instance.dispatch_status
         prescription = serializer.save(pharmacist=request.user)
 
-        if previous_dispatch != prescription.dispatch_status:
+        if sends_clarification:
+            action = f'Clarification requested by {request.user.full_name}'
+        elif previous_dispatch != prescription.dispatch_status:
             action = f'Dispatch changed from {previous_dispatch} to {prescription.dispatch_status}'
         else:
             action = f"Status updated to '{prescription.get_status_display()}' by {request.user.full_name}"
         PrescriptionAuditLog.objects.create(
             prescription=prescription,
             action=action,
+            notes=prescription.pharmacist_notes if sends_clarification else '',
             performed_by=request.user,
         )
 
-        if prev_status != prescription.status and prescription.status == Prescription.STATUS_CLARIFICATION:
+        if prescription.status == Prescription.STATUS_CLARIFICATION and (sends_clarification or prev_status != prescription.status):
             _create_clarification_message(prescription, sender=request.user, message=prescription.pharmacist_notes)
         if prev_status != prescription.status and prescription.status in [Prescription.STATUS_APPROVED, Prescription.STATUS_REJECTED, Prescription.STATUS_CLARIFICATION]:
             PrescriptionReviewDecision.objects.create(prescription=prescription, pharmacist=request.user,
@@ -370,7 +390,7 @@ class PharmacistVariantSearchView(APIView):
         variants = Variant.objects.select_related(
             'product',
             'product__brand',
-        ).prefetch_related('inventories').filter(
+        ).prefetch_related('inventories__store_listing__store').filter(
             is_active=True,
             product__is_active=True,
         )
@@ -391,6 +411,8 @@ class PharmacistVariantSearchView(APIView):
                     'product_name': variant.product.name,
                     'variant_name': variant.name,
                     'display_name': f'{variant.product.name} {variant.name}'.strip(),
+                    'branch_names': variant.branch_names,
+                    'locations': location_options(variant),
                     'brand_name': variant.product.brand.name if variant.product.brand else '',
                     'sku': variant.sku,
                     'price': str(variant.price),
@@ -474,6 +496,11 @@ class PrescriptionItemAddToCartView(APIView):
             prescription_item=item,
         ).first()
         requested_total = quantity + (existing_item.quantity if existing_item else 0)
+        try:
+            validate_inventory_selection(variant, item.selected_inventory_id, requested_total)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         if requested_total > item.quantity:
             return Response(
                 {
@@ -501,6 +528,7 @@ class PrescriptionItemAddToCartView(APIView):
                 prescription_reference=prescription.reference,
                 prescription=prescription,
                 prescription_item=item,
+                selected_inventory_id=item.selected_inventory_id,
             )
 
         PrescriptionAuditLog.objects.create(
@@ -610,6 +638,9 @@ class PharmacistPrescriptionReviewView(APIView):
         prescription.save(update_fields=[
             'pharmacist', 'pharmacist_notes', 'status', 'clarification_message', 'updated_at', *EVIDENCE_FIELDS, 'verified_by', 'verified_at', 'original_due_on',
         ])
+        if prescription.status == Prescription.STATUS_APPROVED:
+            from .reminders import schedule_refills
+            schedule_refills(prescription)
         PrescriptionReviewDecision.objects.create(
             prescription=prescription,
             pharmacist=request.user,
@@ -700,13 +731,19 @@ class PrescriptionResubmitView(APIView):
                 return Response({'files': f'File "{f.name}" exceeds 5 MB limit.'}, status=status.HTTP_400_BAD_REQUEST)
             if f.content_type not in ALLOWED_FILE_TYPES:
                 return Response({'files': f'File "{f.name}" has unsupported type.'}, status=status.HTTP_400_BAD_REQUEST)
-        for f in files:
-            PrescriptionFile.objects.create(prescription=prescription, file=f, filename=f.name)
-
         notes = serializer.validated_data.get('notes', '').strip()
+        if not notes and not files:
+            return Response({'detail': 'Add a message or attach a file before sending.'}, status=status.HTTP_400_BAD_REQUEST)
+        message = _create_clarification_message(
+            prescription, sender=request.user,
+            message=notes or ('Shared a file.' if len(files) == 1 else f'Shared {len(files)} files.'),
+        )
+        for f in files:
+            PrescriptionFile.objects.create(
+                prescription=prescription, clarification_message=message, file=f, filename=f.name,
+            )
         if notes:
             prescription.notes = f'{prescription.notes}\n\nResubmission: {notes}'.strip()
-            _create_clarification_message(prescription, sender=request.user, message=notes)
         prescription.status = Prescription.STATUS_PENDING
         prescription.pharmacist = None
         prescription.clarification_message = ''

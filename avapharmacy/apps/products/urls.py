@@ -6,7 +6,7 @@ wishlist, banners, CMS blocks, promotions) and admin endpoints for CRUD
 operations on all catalog entities and inventory management.
 """
 from django.urls import path
-from . import views, stock_records_api
+from . import views, stock_records_api, medication_gaps_api
 
 
 def _admin_crud_patterns(route, list_view, detail_view, list_name, detail_name):
@@ -17,6 +17,7 @@ def _admin_crud_patterns(route, list_view, detail_view, list_name, detail_name):
 
 
 urlpatterns = [
+    path('admin/medication-gaps/', medication_gaps_api.MedicationGapsView.as_view(), name='admin-medication-gaps'),
     path('admin/stock-records/', stock_records_api.AllStockRecordsView.as_view(), name='all-stock-records'),
     path('admin/products/<int:pk>/stock-records/', stock_records_api.ProductStockRecordsView.as_view(), name='product-stock-records'),
     path('admin/products/<int:pk>/stock-records/<int:stock_pk>/', stock_records_api.ProductStockRecordDetailView.as_view(), name='product-stock-record-detail'),

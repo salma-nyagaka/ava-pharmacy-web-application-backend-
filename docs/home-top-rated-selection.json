@@ -1,0 +1,65 @@
+{
+  "key": "home_top_rated",
+  "placement": "home_top_rated",
+  "title": "Top Rated Products",
+  "subtitle": "Explore our hand-picked health, wellness and personal care favourites.",
+  "products": [
+    {
+      "slug": "jamieson-multi-100-complete-vitamin-men-90s-b1ae635300a4",
+      "name": "JAMIESON MULTI 100% COMPLETE VITAMIN MEN 90'S",
+      "image": "products/home-top-rated/jamieson.jpg",
+      "image_source_url": "https://static.jamieson.sk/content/mediagallery/pharm_system/image/product/types/X/8343-multi-complete-pre-muzov-90tbl.jpg",
+      "image_source_page_url": "https://www.jamieson.sk/sk/jamieson-multi-complete-pre-muzov-90tbl.p4509.html"
+    },
+    {
+      "slug": "vitabiotics-wellman-original-tabs-30333ae2b8bc",
+      "name": "VITABIOTICS WELLMAN ORIGINAL TABS 30S",
+      "image": "products/home-top-rated/wellman.jpg",
+      "image_source_url": "https://f.nooncdn.com/p/v1685540394/N11820724A_1.jpg?width=1200",
+      "image_source_page_url": "https://www.noon.com/kuwait-en/wellman-multivitamin-30-tablets/N11820724A/p/"
+    },
+    {
+      "slug": "dr-teals-body-wash-3-in-1-elderberry-bath-with-vit-c-essential-oil-9ec04acc7b1d",
+      "name": "DR TEAL'S BODY WASH 3 IN 1 ELDERBERRY BATH WITH VIT C & ESSENTIAL OIL 591ML",
+      "image": "products/home-top-rated/dr-teals.jpg",
+      "image_source_url": "https://perfecttrustbeauty.com/cdn/shop/files/cllxqqvls08ad01j53ta47ntb_810021202129.jpg?v=1728464544&width=1024",
+      "image_source_page_url": "https://perfecttrustbeauty.com/products/dr-teals-kids-3-in-1-bubble-bath-with-elderberry-vit-c-591ml",
+      "image_source": "web_scrape"
+    },
+    {
+      "slug": "eos-body-lotion-vanilla-cashmere-9e26f81a70e5",
+      "name": "EOS BODY LOTION VANILLA CASHMERE 473ML",
+      "image": "products/home-top-rated/eos.jpg",
+      "image_source_url": "https://www.gosupps.com/media/catalog/product/6/1/61pp_20Oo0L_1.jpg",
+      "image_source_page_url": "https://www.gosupps.com/eos-vanilla-cashmere-body-lotion-shea-better-24hr-moisture-16-oz-473-ml.html"
+    },
+    {
+      "slug": "waterpik-cordless-advance-water-flosser-white-edition-e40fc2ad16f5",
+      "name": "WATERPIK CORDLESS ADVANCE WATER FLOSSER-WHITE EDITION (WP560UK)",
+      "image": "products/home-top-rated/waterpik.jpg",
+      "image_source_url": "https://media.s-bol.com/B2lD0ZlKVA6J/8GL8vr/1200x1174.jpg",
+      "image_source_page_url": "https://www.bol.com/be/nl/p/waterpik-cordless-advanced-wp-560-flosapparaat/9200000081346240/"
+    },
+    {
+      "slug": "omron-m2-basic-blood-pressure-monitor-x-1-290a2ce6b093",
+      "name": "OMRON M2 BASIC BLOOD PRESSURE MONITOR X 1",
+      "image": "products/home-top-rated/omron.jpg",
+      "image_source_url": "https://www.eczadepon.com/product/anasayfa/984706.jpg",
+      "image_source_page_url": "https://www.eczadepon.com/urun/omron-koldan-olcer-tansiyon-aleti-m2-basic-hem-7121j-e-984706"
+    },
+    {
+      "slug": "vitabiotics-pregnacare-original-tabs-30s-6e3d6fce280a",
+      "name": "VITABIOTICS PREGNACARE ORIGINAL TABS 30'S",
+      "image": "products/home-top-rated/pregnacare.jpg",
+      "image_source_url": "https://f.nooncdn.com/p/v1633524646/N23473479A_1.jpg?width=1200",
+      "image_source_page_url": "https://www.noon.com/saudi-en/pregnacare-original-30-tablets/N23473479A/p/"
+    },
+    {
+      "slug": "usn-bluelab-100-whey-premium-protein-908g-vanilla-2dcf1f3d5100",
+      "name": "USN BLUELAB 100% WHEY PREMIUM PROTEIN 908G VANILLA",
+      "image": "products/home-top-rated/usn.png",
+      "image_source_url": "https://mopani.co.za/cdn/shop/files/202291.webp?v=1733736402&width=1080",
+      "image_source_page_url": "https://mopani.co.za/products/usn-bluelab-100-whey-premium-protein-assorted-908g"
+    }
+  ]
+}

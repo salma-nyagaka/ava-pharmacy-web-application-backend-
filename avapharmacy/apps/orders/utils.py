@@ -7,7 +7,6 @@ from django.utils import timezone
 
 from apps.notifications.emailing import (
     build_absolute_media_url,
-    build_login_redirect_url,
     frontend_base_url,
     send_rendered_email,
 )
@@ -26,24 +25,38 @@ def _resolve_order_item_image(item):
     return ''
 
 
+def _build_order_email_items(order, *, include_images=True):
+    items = {}
+    for item in order.items.all():
+        product_name = ' '.join(item.product_name.split())
+        variant_name = ' '.join(item.variant_name.split())
+        item_name = product_name or variant_name
+        if product_name and variant_name and product_name.casefold() != variant_name.casefold():
+            item_name = f'{product_name} - {variant_name}'
+
+        # Keep distinct SKUs and unit prices separate while combining repeated lines.
+        key = (item.variant_id, item.product_sku, item.variant_sku, item_name.casefold(), item.unit_price)
+        if key in items:
+            items[key]['quantity'] += item.quantity
+            items[key]['subtotal'] += item.subtotal
+            continue
+        items[key] = {
+            'name': item_name,
+            'quantity': item.quantity,
+            'unit_price': item.unit_price,
+            'subtotal': item.subtotal,
+            'image_url': _resolve_order_item_image(item) if include_images else '',
+        }
+    return list(items.values())
+
+
 def _build_order_email_context(order, *, heading, intro, preheader, primary_cta_label):
     from apps.support.models import SiteSettings
     pharmacy = SiteSettings.get_solo()
     frontend_base = frontend_base_url()
     account_order_path = f'/account/orders/{order.id}'
     placed_at = order.placed_at or order.created_at
-    items = []
-    for item in order.items.all():
-        item_name = item.product_name
-        if item.variant_name:
-            item_name = f'{item_name} - {item.variant_name}'
-        items.append({
-            'name': item_name,
-            'quantity': item.quantity,
-            'unit_price': item.unit_price,
-            'subtotal': item.subtotal,
-            'image_url': _resolve_order_item_image(item),
-        })
+    items = _build_order_email_items(order)
 
     return {
         'pharmacy': pharmacy,
@@ -54,7 +67,7 @@ def _build_order_email_context(order, *, heading, intro, preheader, primary_cta_
         'item_count': sum(item['quantity'] for item in items),
         'placed_at_display': timezone.localtime(placed_at).strftime('%d %b %Y, %I:%M %p') if placed_at else '',
         'track_order_url': f'{frontend_base}/track-order?order={order.order_number}',
-        'account_order_url': build_login_redirect_url(account_order_path),
+        'account_order_url': f'{frontend_base}{account_order_path}',
         'shop_url': getattr(settings, 'FRONTEND_SHOP_URL', f'{frontend_base}/products'),
         'support_email': getattr(settings, 'ADMIN_EMAIL', settings.DEFAULT_FROM_EMAIL),
         'payment_method_label': order.get_payment_method_display(),
@@ -124,7 +137,8 @@ def send_mpesa_receipt_email(*, order):
     paid_at = order.placed_at or order.updated_at
     subject = f'M-Pesa receipt for {order.order_number}'
     item_summary = ', '.join(
-        f'{item.product_name} x{item.quantity}' for item in order.items.all()
+        f"{item['name']} x{item['quantity']}"
+        for item in _build_order_email_items(order, include_images=False)
     ) or 'Ava Pharmacy order'
     send_rendered_email(
         subject=subject,
@@ -144,7 +158,7 @@ def send_mpesa_receipt_email(*, order):
                 {'label': 'Items', 'value': item_summary},
             ],
             'body_lines': ['Keep this email as your electronic proof of payment.'],
-            'cta_url': build_login_redirect_url(f'/account/orders/{order.id}'),
+            'cta_url': f'{frontend_base_url()}/account/orders/{order.id}',
             'cta_label': 'View order',
             'support_email': getattr(settings, 'ADMIN_EMAIL', settings.DEFAULT_FROM_EMAIL),
         },

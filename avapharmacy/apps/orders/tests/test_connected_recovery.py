@@ -1,3 +1,4 @@
+from .return_fixtures import evidence
 from avapharmacy.test_compliance_fixtures import delivery_fixture
 """Connected recovery regression. Provider responses are mocked in the test DB only."""
 import csv
@@ -55,7 +56,7 @@ class ConnectedRecoveryTests(TestCase):
         for status in ['processing', 'shipped', 'delivered']:
             self.assertEqual(self.client.patch(reverse('admin-order-detail', args=[order.pk]), {'status': status}, format='json').status_code, 200)
         self.client.force_authenticate(self.customer)
-        self.assertEqual(self.client.post(reverse('order-return', args=[order.pk]), {'reason': 'Synthetic damaged pack', 'requested_refund_amount': '1000'}, format='json').status_code, 201)
+        self.assertEqual(self.client.post(reverse('order-return', args=[order.pk]), {**evidence(self), 'reason': 'Synthetic damaged pack', 'requested_refund_amount': '1000'}, format='multipart').status_code, 201)
         ret = ReturnRequest.objects.get(order=order)
         self.assertEqual(self.client.post(reverse('admin-order-refund', args=[order.pk]), {}, format='json').status_code, 403)
         self.assertEqual(self.client.post(reverse('support-tickets'), {'channel': 'order', 'reference_id': order.order_number, 'subject': 'Synthetic refund inquiry', 'priority': 'medium'}, format='json').status_code, 201)

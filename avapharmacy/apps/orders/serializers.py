@@ -1,4 +1,5 @@
 import re
+from django.urls import reverse
 
 from rest_framework import serializers
 
@@ -61,7 +62,7 @@ class CartItemSerializer(serializers.ModelSerializer):
         model = CartItem
         fields = (
             'id', 'product', 'variant', 'variant_id', 'quantity', 'unit_price', 'prescription_id',
-            'prescription', 'prescription_item',
+            'prescription', 'prescription_item', 'selected_inventory',
             'otc_screening', 'subtotal', 'added_at'
         )
         read_only_fields = ('id', 'added_at')
@@ -98,7 +99,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
         fields = (
             'id', 'product_id', 'product_slug', 'product_name', 'product_sku', 'variant', 'variant_name', 'variant_sku',
             'quantity', 'unit_price', 'discount_total', 'prescription_id', 'prescription',
-            'prescription_item', 'otc_screening', 'subtotal'
+            'prescription_item', 'selected_inventory', 'otc_screening', 'subtotal'
         )
 
 
@@ -165,10 +166,25 @@ class PaymentIntentSerializer(serializers.ModelSerializer):
 
 
 class ReturnRequestSerializer(serializers.ModelSerializer):
+    product_photo = serializers.SerializerMethodField()
+    receipt = serializers.SerializerMethodField()
+
+    def evidence_url(self, obj, kind):
+        if not getattr(obj, kind):
+            return None
+        return reverse('return-evidence-download', args=[obj.pk, kind])
+
+    def get_product_photo(self, obj):
+        return self.evidence_url(obj, 'product_photo')
+
+    def get_receipt(self, obj):
+        return self.evidence_url(obj, 'receipt')
+
     class Meta:
         model = ReturnRequest
         fields = (
             'id', 'order', 'order_item', 'request_type', 'reason', 'requested_refund_amount',
+            'product_photo', 'receipt',
             'status', 'resolution_notes', 'returned_medicine_quarantined',
             'non_resale_acknowledged', 'inventory_disposition', 'disposal_reference',
             'handled_by', 'created_at', 'updated_at'
@@ -280,7 +296,7 @@ class CheckoutSerializer(serializers.Serializer):
     save_address = serializers.BooleanField(required=False, default=False)
     address_label = serializers.CharField(max_length=50, required=False, allow_blank=True, default='')
     set_default_address = serializers.BooleanField(required=False, default=False)
-    payment_method = serializers.ChoiceField(choices=[(Order.PAYMENT_MPESA_STK, 'M-Pesa STK Push'), (Order.PAYMENT_MPESA_PAYBILL, 'M-Pesa Paybill')])
+    payment_method = serializers.ChoiceField(choices=[(Order.PAYMENT_MPESA_STK, 'M-Pesa prompt'), (Order.PAYMENT_MPESA_PAYBILL, 'M-Pesa Paybill')])
     delivery_method = serializers.CharField(max_length=30, default='standard')
     shipping_method_id = serializers.IntegerField(required=False, allow_null=True)
     delivery_notes = serializers.CharField(required=False, allow_blank=True)
@@ -571,9 +587,28 @@ class AdminInvoiceSerializer(serializers.ModelSerializer):
 
 
 class ReturnRequestCreateSerializer(serializers.ModelSerializer):
+    product_photo = serializers.ImageField(required=True, allow_null=False, write_only=True)
+    receipt = serializers.FileField(required=True, allow_null=False, write_only=True)
+
+    def validate_product_photo(self, file):
+        if file.size > 10 * 1024 * 1024:
+            raise serializers.ValidationError('Product photo must be 10 MB or smaller.')
+        if file.image.format not in ('JPEG', 'PNG'):
+            raise serializers.ValidationError('Upload a JPEG or PNG product photo.')
+        return file
+
+    def validate_receipt(self, file):
+        if file.size > 10 * 1024 * 1024:
+            raise serializers.ValidationError('Receipt must be 10 MB or smaller.')
+        header = file.read(8)
+        file.seek(0)
+        if not (header.startswith(b'%PDF-') or header == b'\x89PNG\r\n\x1a\n' or header.startswith(b'\xff\xd8\xff')):
+            raise serializers.ValidationError('Upload a PDF, JPEG or PNG receipt.')
+        return file
+
     class Meta:
         model = ReturnRequest
-        fields = ('order_item', 'request_type', 'reason', 'requested_refund_amount')
+        fields = ('order_item', 'request_type', 'reason', 'requested_refund_amount', 'product_photo', 'receipt')
 
 
 class ReturnRequestAdminUpdateSerializer(serializers.ModelSerializer):

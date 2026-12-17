@@ -59,3 +59,9 @@ celerybeat-schedule
 
 # Private local database recovery copies
 /.local-backups/
+product-images-a
+output
+tmp
+scripts
+# Customer return evidence is private runtime data.
+private_uploads/

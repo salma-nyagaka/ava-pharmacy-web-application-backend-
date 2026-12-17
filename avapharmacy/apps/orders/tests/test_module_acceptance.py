@@ -1,3 +1,4 @@
+from .return_fixtures import evidence
 from avapharmacy.test_compliance_fixtures import catalogue_fixture
 from datetime import timedelta
 from decimal import Decimal
@@ -86,7 +87,7 @@ class OrdersModuleAcceptanceTests(TestCase):
         order = self._direct_order(status=Order.STATUS_DELIVERED)
         other = self._direct_order(status=Order.STATUS_DELIVERED)
         self.client.force_authenticate(self.customer)
-        response = self.client.post(reverse('order-return', args=[order.pk]), {'reason': 'Synthetic damaged pack', 'order_id': other.pk}, format='json')
+        response = self.client.post(reverse('order-return', args=[order.pk]), {**evidence(self), 'reason': 'Synthetic damaged pack', 'order_id': other.pk}, format='multipart')
         self.assertEqual(response.status_code, 201)
         self.assertEqual(ReturnRequest.objects.get().order_id, order.pk)
 
@@ -138,11 +139,11 @@ class OrdersModuleAcceptanceTests(TestCase):
         order = self._direct_order(status=Order.STATUS_DELIVERED)
         self.client.force_authenticate(self.customer)
         for amount in ['-1', '1001']:
-            response = self.client.post(reverse('order-return', args=[order.pk]), {'reason': 'Synthetic return', 'requested_refund_amount': amount}, format='json')
+            response = self.client.post(reverse('order-return', args=[order.pk]), {**evidence(self), 'reason': 'Synthetic return', 'requested_refund_amount': amount}, format='multipart')
             self.assertEqual(response.status_code, 400)
         order.status = Order.STATUS_DRAFT
         order.save()
-        self.assertEqual(self.client.post(reverse('order-return', args=[order.pk]), {'reason': 'Synthetic return'}, format='json').status_code, 400)
+        self.assertEqual(self.client.post(reverse('order-return', args=[order.pk]), {**evidence(self), 'reason': 'Synthetic return'}, format='multipart').status_code, 400)
 
     def test_sku_promotion_matches_catalog_cart_and_snapshot_without_sibling_leak(self):
         from apps.products.models import Promotion
@@ -193,7 +194,7 @@ class OrdersModuleAcceptanceTests(TestCase):
         from unittest.mock import patch
         order = self._direct_order(status=Order.STATUS_DELIVERED, payment_status=Order.PAYMENT_STATUS_PAID)
         self.client.force_authenticate(self.customer)
-        response = self.client.post(reverse('order-return', args=[order.pk]), {'reason': 'Synthetic damaged pack'}, format='json')
+        response = self.client.post(reverse('order-return', args=[order.pk]), {**evidence(self), 'reason': 'Synthetic damaged pack'}, format='multipart')
         self.assertEqual(response.status_code, 201)
         request = ReturnRequest.objects.get(order=order)
         self.client.force_authenticate(self.admin)
